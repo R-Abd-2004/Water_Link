@@ -28,6 +28,7 @@ jobs:
           from datetime import datetime, timezone, timedelta
 
           now = datetime.now(timezone.utc)
+
           start = max(
               now.replace(day=1, hour=0, minute=0, second=0, microsecond=0),
               now - timedelta(days=7)
@@ -38,7 +39,20 @@ jobs:
               "Database": os.environ["RENDER_DATABASE_ID"].strip()
           }
 
+          conversions = {
+              "b": 1 / 1e9,
+              "byte": 1 / 1e9,
+              "bytes": 1 / 1e9,
+              "kb": 1 / 1e6,
+              "mb": 1 / 1000,
+              "gb": 1,
+              "kib": 1024 / 1e9,
+              "mib": 1024**2 / 1e9,
+              "gib": 1024**3 / 1e9
+          }
+
           usage = 0.0
+          monitored_resources = []
 
           for name, resource in resources.items():
 
@@ -82,47 +96,57 @@ jobs:
               ]
 
               if not totals:
+                  if name == "Database":
+                      print("::warning::Database bandwidth unavailable. Excluded from estimate.")
+                      continue
+
                   raise RuntimeError(f"Bandwidth metrics unavailable: {name}")
-          
+
               for series in totals:
                   unit = series["unit"].strip().lower()
-              
-                  conversions = {
-                      "b": 1 / 1e9,
-                      "byte": 1 / 1e9,
-                      "bytes": 1 / 1e9,
-                      "kb": 1 / 1e6,
-                      "mb": 1 / 1000,
-                      "gb": 1,
-                      "kib": 1024 / 1e9,
-                      "mib": 1024**2 / 1e9,
-                      "gib": 1024**3 / 1e9
-                  }
-              
+
                   print(f"Received unit: {unit}")
-              
+
                   if unit not in conversions:
                       raise RuntimeError(f"Unsupported unit: {unit}")
-              
+
                   usage += sum(
                       point["value"]
                       for point in series["values"]
                   ) * conversions[unit]
 
+              monitored_resources.append(name)
 
           days = (now - start).total_seconds() / 86400
           month_days = calendar.monthrange(now.year, now.month)[1]
 
           projected_usage = usage / max(days, 0.001) * month_days
-          estimated_cost = max(0, projected_usage - 5) * 0.15
 
+          free_bandwidth = 5
+          price_per_gb = 0.15
+          warning_threshold = 4
+          budget_usd = 0.0
+
+          estimated_cost = max(
+              0, projected_usage - free_bandwidth
+          ) * price_per_gb
+
+          print("------------------------------")
+          print("WaterLink Budget Report")
+          print("Monitored resources:", ", ".join(monitored_resources))
           print(f"Observed bandwidth: {usage:.4f} GB")
           print(f"Projected monthly bandwidth: {projected_usage:.4f} GB")
-          print(f"Estimated monthly bandwidth cost: ${estimated_cost:.2f}")
+          print(f"Monthly budget: ${budget_usd:.2f}")
+          print(f"Estimated bandwidth cost: ${estimated_cost:.2f}")
+          print("------------------------------")
 
-          if projected_usage >= 4:
-              print("::error::Budget Alert - Approaching or exceeding free bandwidth")
+          if estimated_cost > budget_usd:
+              print("::error::Budget exceeded!")
               raise SystemExit(1)
 
-          print("Budget status: Within free limits")
+          if projected_usage >= warning_threshold:
+              print("::error::Budget Alert - Approaching free bandwidth limit")
+              raise SystemExit(1)
+
+          print("Budget status: Monitored usage within free limits")
           PY
