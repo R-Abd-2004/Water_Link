@@ -36,6 +36,13 @@ jobs:
             postgres:16 sh -c \
             'pg_dump --dbname="$BACKUP_DATABASE_URL" --format=custom --exclude-table-data=public.sessions' \
             > backup.dump
+          
+          HOST=$(python3 -c 'import os,urllib.parse; print(urllib.parse.urlparse(os.environ["BACKUP_DATABASE_URL"]).hostname)')
+          openssl s_client -starttls postgres \
+            -connect "$HOST:5432" \
+            -servername "$HOST" \
+            -verify_hostname "$HOST" \
+            -verify_return_error </dev/null
 
       - name: Save Backup
         uses: actions/upload-artifact@v4
