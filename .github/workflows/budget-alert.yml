@@ -83,15 +83,32 @@ jobs:
 
               if not totals:
                   raise RuntimeError(f"Bandwidth metrics unavailable: {name}")
-
+          
               for series in totals:
-                  if series["unit"] != "GB":
-                      raise RuntimeError("Unexpected bandwidth unit")
-
+                  unit = series["unit"].strip().lower()
+              
+                  conversions = {
+                      "b": 1 / 1e9,
+                      "byte": 1 / 1e9,
+                      "bytes": 1 / 1e9,
+                      "kb": 1 / 1e6,
+                      "mb": 1 / 1000,
+                      "gb": 1,
+                      "kib": 1024 / 1e9,
+                      "mib": 1024**2 / 1e9,
+                      "gib": 1024**3 / 1e9
+                  }
+              
+                  print(f"Received unit: {unit}")
+              
+                  if unit not in conversions:
+                      raise RuntimeError(f"Unsupported unit: {unit}")
+              
                   usage += sum(
                       point["value"]
                       for point in series["values"]
-                  )
+                  ) * conversions[unit]
+
 
           days = (now - start).total_seconds() / 86400
           month_days = calendar.monthrange(now.year, now.month)[1]
