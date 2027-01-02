@@ -28,12 +28,14 @@ jobs:
         env:
           BACKUP_PASSWORD: ${{ secrets.BACKUP_PASSWORD }}
         run: |
-          printf '%s\n' "$BACKUP_PASSWORD" | gpg \
-            --batch --yes --pinentry-mode loopback \
-            --passphrase-fd 0 --symmetric \
-            --cipher-algo AES256 \
-            --output backup.dump.gpg backup.dump
-          rm backup.dump
+          docker run --rm \
+            -v /etc/ssl/certs/ca-certificates.crt:/tmp/ca.crt:ro \
+            -e BACKUP_DATABASE_URL \
+            -e PGSSLMODE=verify-full \
+            -e PGSSLROOTCERT=/tmp/ca.crt \
+            postgres:16 sh -c \
+            'pg_dump --dbname="$BACKUP_DATABASE_URL" --format=custom --exclude-table-data=public.sessions' \
+            > backup.dump
 
       - name: Save Backup
         uses: actions/upload-artifact@v4
