@@ -124,7 +124,7 @@ jobs:
 
           free_bandwidth = 5
           price_per_gb = 0.15
-          warning_threshold = 0
+          warning_threshold = 4
           budget_usd = 0.0
 
           estimated_cost = max(
