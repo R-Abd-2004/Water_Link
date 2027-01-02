@@ -1,0 +1,98 @@
+name: WaterLink Budget Alert
+
+on:
+  schedule:
+    - cron: '30 8 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  budget-check:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check Estimated Cloud Cost
+        env:
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          RENDER_SERVICE_ID: ${{ vars.RENDER_SERVICE_ID }}
+          RENDER_DATABASE_ID: ${{ vars.RENDER_DATABASE_ID }}
+        run: |
+          python3 <<'PY'
+          import os
+          import json
+          import calendar
+          import urllib.request
+          import urllib.parse
+          from datetime import datetime, timezone, timedelta
+
+          now = datetime.now(timezone.utc)
+          start = max(
+              now.replace(day=1, hour=0, minute=0, second=0, microsecond=0),
+              now - timedelta(days=7)
+          )
+
+          resources = [
+              os.environ["RENDER_SERVICE_ID"],
+              os.environ["RENDER_DATABASE_ID"]
+          ]
+
+          usage = 0.0
+
+          for resource in resources:
+              params = urllib.parse.urlencode({
+                  "resource": resource,
+                  "startTime": start.isoformat(),
+                  "endTime": now.isoformat()
+              })
+
+              url = "https://api.render.com/v1/metrics/bandwidth-sources?" + params
+
+              request = urllib.request.Request(
+                  url,
+                  headers={
+                      "Authorization": "Bearer " + os.environ["RENDER_API_KEY"],
+                      "Accept": "application/json"
+                  }
+              )
+
+              with urllib.request.urlopen(request, timeout=30) as response:
+                  data = json.load(response)
+
+              totals = [
+                  series for series in data
+                  if any(
+                      label["field"] == "trafficSource"
+                      and label["value"] == "total"
+                      for label in series["labels"]
+                  )
+              ]
+
+              if not totals:
+                  raise RuntimeError("Bandwidth metrics unavailable")
+
+              for series in totals:
+                  if series["unit"] != "GB":
+                      raise RuntimeError("Unexpected bandwidth unit")
+
+                  usage += sum(
+                      point["value"]
+                      for point in series["values"]
+                  )
+
+          days = (now - start).total_seconds() / 86400
+          month_days = calendar.monthrange(now.year, now.month)[1]
+
+          projected_usage = usage / days * month_days
+          estimated_cost = max(0, projected_usage - 5) * 0.15
+
+          print(f"Observed bandwidth: {usage:.4f} GB")
+          print(f"Projected monthly bandwidth: {projected_usage:.4f} GB")
+          print(f"Estimated monthly bandwidth cost: \${estimated_cost:.2f}")
+
+          if projected_usage >= 4:
+              print("::error::Budget Alert - Approaching or exceeding free bandwidth")
+              raise SystemExit(1)
+
+          print("Budget status: Within free limits")
+          PY
