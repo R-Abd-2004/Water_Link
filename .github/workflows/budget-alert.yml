@@ -24,6 +24,7 @@ jobs:
           import calendar
           import urllib.request
           import urllib.parse
+          import urllib.error
           from datetime import datetime, timezone, timedelta
 
           now = datetime.now(timezone.utc)
@@ -32,18 +33,24 @@ jobs:
               now - timedelta(days=7)
           )
 
-          resources = [
-              os.environ["RENDER_SERVICE_ID"],
-              os.environ["RENDER_DATABASE_ID"]
-          ]
+          resources = {
+              "Web Service": os.environ["RENDER_SERVICE_ID"].strip(),
+              "Database": os.environ["RENDER_DATABASE_ID"].strip()
+          }
 
           usage = 0.0
 
-          for resource in resources:
+          for name, resource in resources.items():
+
+              print(f"Checking {name}...")
+
+              if not resource.startswith(("srv-", "dpg-")):
+                  raise RuntimeError(f"Invalid resource ID: {name}")
+
               params = urllib.parse.urlencode({
                   "resource": resource,
-                  "startTime": start.isoformat(),
-                  "endTime": now.isoformat()
+                  "startTime": start.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                  "endTime": now.strftime("%Y-%m-%dT%H:%M:%SZ")
               })
 
               url = "https://api.render.com/v1/metrics/bandwidth-sources?" + params
@@ -56,8 +63,14 @@ jobs:
                   }
               )
 
-              with urllib.request.urlopen(request, timeout=30) as response:
-                  data = json.load(response)
+              try:
+                  with urllib.request.urlopen(request, timeout=30) as response:
+                      data = json.load(response)
+
+              except urllib.error.HTTPError as error:
+                  print(f"Render API Error: {error.code}")
+                  print(error.read().decode("utf-8"))
+                  raise
 
               totals = [
                   series for series in data
@@ -69,7 +82,7 @@ jobs:
               ]
 
               if not totals:
-                  raise RuntimeError("Bandwidth metrics unavailable")
+                  raise RuntimeError(f"Bandwidth metrics unavailable: {name}")
 
               for series in totals:
                   if series["unit"] != "GB":
@@ -83,12 +96,12 @@ jobs:
           days = (now - start).total_seconds() / 86400
           month_days = calendar.monthrange(now.year, now.month)[1]
 
-          projected_usage = usage / days * month_days
+          projected_usage = usage / max(days, 0.001) * month_days
           estimated_cost = max(0, projected_usage - 5) * 0.15
 
           print(f"Observed bandwidth: {usage:.4f} GB")
           print(f"Projected monthly bandwidth: {projected_usage:.4f} GB")
-          print(f"Estimated monthly bandwidth cost: \${estimated_cost:.2f}")
+          print(f"Estimated monthly bandwidth cost: ${estimated_cost:.2f}")
 
           if projected_usage >= 4:
               print("::error::Budget Alert - Approaching or exceeding free bandwidth")
